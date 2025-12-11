@@ -1,0 +1,358 @@
+---
+title: "M. pugnax respirometry data analysis"
+author: "Jordanna Barley"
+date: "12/6/2022"
+output: word_document
+---
+
+```{r setup, include=FALSE, warning=FALSE}
+knitr::opts_chunk$set(fig.width = 6, fig.height = 6)
+
+require(here)
+require(respR)
+require(lubridate)
+require(glmmTMB)
+require(knitr)
+source(here('PLD','R Code','00_dataclean.R')) #calling environmental vars
+
+meg_resp_calc<-meg_resp_calc %>% 
+  select(-X)
+
+cbPalette <- c("#999999", "#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7")
+
+resp$meg_id<-factor(resp$meg_id)
+str(resp)
+
+resp$date_time<-as.POSIXct(paste(resp$Date, resp$Time), format="%Y-%m-%d %H:%M:%S")   #creating new date_time column to calculate delta_t
+resp<- resp %>% 
+  group_by(meg_id) %>% 
+  mutate(time_0 = first(date_time)) %>%                           #create column for the first time stamp for each meg
+  ungroup() %>% 
+  mutate(delta = difftime(time1 = date_time, time2 = time_0, units = 'mins'))     #create new delta t column 
+str(resp)
+
+resp<-as.data.frame(resp)
+resp$delta<-as.numeric(resp$delta)
+
+controls<-resp %>%                    #create a new dataframe with just the controls
+  filter(population=='control', 
+         delta <1400)
+
+resp<-resp %>% 
+  filter(meg_id!= 'WD2_c',       #getting rid of meg WD2_c- Meg was lost, and a weight could not be gathered
+         population!='control')  #getting rid of controls now that they are in their own dataframe
+  
+
+resp<-left_join(resp, meg, by='meg_id')  #making new dataframe that has meg weights as well, but without controls
+  
+  
+resp_wide<- resp %>%      #respR needs the data to be in 'wide' format  
+  select(meg_id, delta, Value, meg_weight) %>% 
+  pivot_wider(names_from = meg_id, 
+              values_from = c(Value, meg_weight), 
+              names_glue = '{meg_id}_{.value}') 
+  
+resp_wide<-as.data.frame(resp_wide)
+str(resp_wide)
+resp_wide$delta<-as.numeric(resp_wide$delta)
+
+controls<- controls %>%                         #converting controls to wide format
+  select(meg_id, delta, Value) %>% 
+  mutate(row = row_number()) %>%
+  pivot_wider(names_from = meg_id, 
+              values_from = Value) %>% 
+  select(-row)
+controls<-as.data.frame(controls)
+str(controls)
+controls$delta<-as.numeric(controls$delta)
+
+```
+
+## Introduction
+
+In this document, I will take you through what calculations I did to calculate the respiration rate of M. pugnax megalopae. I used the R package respR and the associated functions to calculate the raw oxygen consumption rate, background consumption rate, and weight-adjusted respiration rate (mg).
+
+In addition, I explain the exploratory data analysis I did with the calculations dataset, show results from two models, as well as model validation.
+
+## Rate calculations
+
+respR has several convenient functions to use in sequence with one another to calculate the final respiration rate that we are interested in. Below is an example of the code used to make these calculations: 
+
+```{r respR code, include=TRUE, eval=FALSE, tidy=TRUE}
+ meg_resp_rate<-meg_resp %>%                                      
+    calc_rate(from = 0, to=4000, by='time') %>%   #Computes the raw oxygen consumption rate
+    print() %>%                                    
+    adjust_rate(calc_rate.bg(                     #Computes the background rate then adjusts 
+      controls, time=1, oxygen = 2:13)) %>%          #the raw rate from above for the background rate  
+    print() %>%                                                         
+    convert_rate(oxy.unit = 'mgl-1',              #Converts the adjusted rate to correct units
+                 time.unit = 'm',                    #and corrects for weight of meg
+                 output.unit = 'mg/s/kg', 
+                 volume= 7, 
+                 mass = meg_resp[2,3])
+```
+
+Below is what the data look like, as well as an explanation of what each variable means: 
+
+```{r meg_resp_calc view, echo=FALSE, tidy=TRUE, results='asis'}
+kable(head(meg_resp_calc))
+```
+
+Variable       | Meaning
+-------------- | ---------------------------------------------------------
+meg_id         | ID for each individual megalopa
+population     | Source population of each megalopa
+exp_date       | Date of experiment
+rate           | Raw oxygen consumption rate
+rsq            | R^2^ value of the linear equation whose slope is 'rate'
+adjustment     | Background oxygen consumption rate
+rate.adjusted  | Oxygen consumption rate adjusted for background rate
+mass           | Mass of the individual megalopa
+rate.output    | final oxygen consumption rate corrected for weight
+output.unit    | unit of the final oxygen consumption rate
+
+## Exploratory data analysis of respirometry calculations
+
+### Rate- Raw oxygen consumption rate
+
+Raw oxygen consumption rate seems pretty similar across populations, however since this is the raw weight, weight is not factored in here.
+
+```{r rate EDA, echo=FALSE, warning=FALSE}
+meg_resp_calc %>%                             #histogram of rate
+  ggplot(aes(x=rate))+
+  geom_histogram(bins=20)
+
+meg_resp_calc %>%                             #rate by population
+  ggplot(aes(x=population, y=rate))+
+  geom_boxplot()+
+  geom_jitter(data=meg_resp_calc, aes(x=population, y=rate), width=0.3)
+
+meg_resp_calc %>%                             #rate by experiment date
+  ggplot(aes(x=exp_date, y=rate, color=exp_date))+
+  geom_boxplot()+
+  geom_jitter(data=meg_resp_calc, aes(x=exp_date, y=rate, color=exp_date))
+```
+
+Just to make sure we believe the rate that respR is giving us, I graphed a couple of megs in excel and cross-referenced the rate calculated with respR. I picked these randomly, and did several. It just so happened that four of the five that I picked had very similar slopes/rates- however if you look back at the histogram, you can see that that rate is prety common in the dataset. 
+
+####CU1_a
+```{r CU1_a, echo=FALSE}
+meg_resp_calc %>% 
+  filter(meg_id=='CU1_a') %>%     
+  select(rate)
+```
+
+####PA4_a
+```{r PA4_a, echo=FALSE}
+meg_resp_calc %>% 
+  filter(meg_id=='PA4_a') %>% 
+  select(rate)
+```
+
+####SC6_b
+```{r SC6_b, echo=FALSE}
+meg_resp_calc %>% 
+  filter(meg_id=='SC6_b') %>% 
+  select(rate)
+```
+
+####WD11_a
+```{r WD11_a, echo=FALSE}
+meg_resp_calc %>% 
+  filter(meg_id=='WD11_a') %>% 
+  select(rate)
+```
+
+####WD11_d
+```{r WD11_d, echo=FALSE}
+meg_resp_calc %>% 
+  filter(meg_id=='WD11_d') %>% 
+  select(rate)
+```
+
+[REMEMBER TO ADD GRAPHS FROM EXCEL]
+
+###R^2^ values
+
+R^2^ values were pretty high across the board, showing that the linear models used to extract the raw oxygen consumption rate fit the data pretty well.
+```{r rsq values, echo=FALSE}
+meg_resp_calc %>%                                               #scatter plot of R squared values for each meg by meg_id
+  ggplot(aes(x=meg_id, y=rsq, color=population))+
+  geom_point()+
+  facet_wrap(~population, scales = 'free_x')+
+  labs(x= 'Individual megalopae', 
+       y='R squared of linear equation of raw O2 data')+
+  theme_bw()+
+  theme(axis.text.x=element_text(angle=45), 
+        legend.position = 'none')
+
+meg_resp_calc %>%                                               #scatter plot of R squared values by population and exp. start date
+  ggplot(aes(x=population, y=rsq, color=population))+           #seems like something is going on for Jul 26 experiment
+  geom_jitter(width = 0.3, alpha=0.6)+
+  facet_grid(population~exp_date)+
+  labs(x='Population', 
+       y='R squared of linear equation of raw O2 data')+
+  theme_bw()+
+  theme(axis.text.x = element_blank(), 
+        axis.title.x = element_blank(), 
+        legend.position = 'none')
+```
+
+###Adjustment- background respiration rate
+
+Background respiration rate seemed to vary by the date each experiment was run. This is not super surprising, since the water used for the experiment was different for each day, and the bacteria living in the water was probably variable day to day. The plot below shows adjustment rates with the final calculated weight adjusted respiration rates.
+
+```{r adjustment, echo=FALSE}
+meg_resp_calc %>% 
+  group_by(exp_date) %>% 
+  ggplot(aes(x=exp_date, y=adjustment, color='#999999'))+
+  geom_jitter(width=0.3, alpha=0.6, size=1.5)+
+  #geom_jitter(data = meg_resp_calc, aes(x=exp_date, y=rate.adjusted, color="#E69F00"), width=0.3, alpha=0.6)+
+  geom_jitter(data = meg_resp_calc, aes(x=exp_date, y=rate.output, color="#F0E442"), width=0.3, alpha=0.6, size=1.5)+
+  scale_color_discrete(labels=c('Background respiration rate (mgO2/sec)', 'Weight adjusted rate ((mgO2/sec/kg)'))+
+  guides(color=guide_legend(title="Legend"))+
+  facet_grid(~exp_date)+
+  theme_bw()+
+  theme(axis.text.x = element_blank(), 
+        axis.title.x = element_blank())+
+  ylab('Respiration rate')
+```
+
+###Weight
+
+Megalopal weight does seem to vary by population and somewhat by experiment date, as seen in these plots:
+```{r weight, echo=FALSE}
+meg_resp_calc %>% 
+  ggplot(aes(x=population, y=mass, color=population))+
+  geom_boxplot()+
+  geom_jitter(data = meg_resp_calc, aes(x=population, y=mass, color=population), width=0.3)+
+  theme_classic()+
+  theme(legend.position = 'none')+
+  labs(y='Weight (mg)', 
+       x='Population')
+
+meg_resp_calc %>% 
+  ggplot(aes(x=exp_date, y=mass, color=exp_date))+
+  geom_boxplot()+
+  geom_jitter(data = meg_resp_calc, aes(x=exp_date, y=mass, color=exp_date), width=0.3)+
+  theme_classic()+
+  theme(legend.position = 'none')+
+  labs(x='Experiment Date', 
+       y='Weight (mg)')
+```
+
+The weight data seem to be relatively normally distributed, so I quickly ran an lm and Tukey HSD just to see if population or experiment date had any effect on megalopa weight: 
+```{r weight analysis, include=FALSE}
+weight_mod1<- lm(formula=mass~population, data = meg_resp_calc)
+summary(weight_mod1)
+weight_anov<-aov(weight_mod1)
+summary(weight_anov)
+weight_tukey <- TukeyHSD(weight_anov)
+
+date_mod<- lm(formula=mass~exp_date, data = meg_resp_calc)
+date_anov<- aov(date_mod)
+date_tukey<- TukeyHSD(date_anov)
+```
+
+```{r weight tukey, include=TRUE}
+weight_tukey
+date_tukey
+```
+There is no difference between megalopa weight from the different populations or on different experiement dates.
+
+###Weight-adjusted respirometry rate
+
+Population does not appear to have an effect on the respirometry rate of megalopae. However, it is possible that the day that the expirement was run might have an effect.
+
+```{r weight-adjusted respirometry rate, echo=FALSE}
+meg_resp_calc %>%                                               #boxplot of rate.output by population
+  ggplot(aes(x=population, y=rate.output, color=population))+
+  geom_boxplot()+
+  geom_jitter(width=0.3, alpha=0.6)+
+  labs(x='Population', 
+       y='Respiration rate (mgO2/sec/kg)')+
+  theme_classic()+
+  theme(legend.position = 'none', 
+        axis.title.x = element_text(size = 14),
+        axis.title.y = element_text(size = 14), 
+        axis.text.x = element_text(size = 14), 
+        axis.text.y = element_text(size = 14))
+
+meg_resp_calc %>%                                               #Boxplot of rate.output by experiment date
+  ggplot(aes(x=exp_date, y=rate.output, color=exp_date))+
+  geom_boxplot()+
+  geom_jitter(data = meg_resp_calc, aes(x=exp_date, y=rate.output, color=exp_date), width = 0.3)+
+  labs(x='Experiment Date', 
+       y='Respiration rate (mgO2/sec/kg)')+
+  theme_classic()+
+  theme(legend.position = 'none')
+
+meg_resp_calc %>%                                               #faceted scatter plot of rate.output byt population and exp. date
+  ggplot(aes(x=population, y=rate.output, color=population))+
+  geom_jitter(data = meg_resp_calc, aes(x=population, y=rate.output), width = 0.3)+
+  facet_grid(population~exp_date, scales = 'free_x')+
+  theme_bw()+
+  theme(axis.title.x = element_blank(), 
+        axis.text.x = element_blank(), 
+        legend.position = 'none')+
+  ylab('Respiration rate (mgO2/sec/kg)')
+
+meg_resp_calc %>%                                               #same as above except faceted the opposite way
+  ggplot(aes(x=population, y=rate.output, color=population))+
+  geom_jitter(data = meg_resp_calc, aes(x=population, y=rate.output), width = 0.3, size=2)+
+  facet_grid(exp_date~population, scales = 'free_x')+
+  theme_bw()+
+  labs(y='Respiration rate (mgO2/sec/kg)')+
+  theme(axis.title.x = element_blank(), 
+        axis.text.x = element_blank(), 
+        legend.position = 'none')
+```
+
+## Weight-adjusted respirometry rate analysis
+
+I ran a combination of GLM and GLMM models, with respirometry rate as the response and population and/or expirement date as the dependent variable. Below are the results.
+
+First, I ran a GLM with just population as the dependent variable and normal error distribution.
+
+```{r GLM population, include=TRUE}
+summary(glm(rate.output~population, data=meg_resp_calc, family = 'gaussian'))
+```
+
+Because there seemed to be some variation in the data corresponding to experiment date, I ran a GLMM with population as the fixed effect and experiment date as the random effect: 
+```{r GLMM, include=TRUE}
+resp_mod<-glmmTMB(rate.output~population+(1|exp_date), data = meg_resp_calc, family = 'gaussian')
+summary(resp_mod)
+
+resp_mod_anov<-aov(resp_mod)
+summary(resp_mod_anov)
+resp_mod_tukey <- TukeyHSD(resp_mod_anov)
+resp_mod_tukey
+```
+
+Neither of these models show any significant differences in respirometry rates of megalopae. Just to be sure that experiment date does not have an effect, I ran a GLM with experiment date as the dependent variable and an additive model with population as well:
+
+```{r GLM experiment date, include=TRUE}
+summary(glm(rate.output~exp_date, data = meg_resp_calc, family = 'gaussian'))
+summary(glm(rate.output~exp_date+population, data = meg_resp_calc, family = 'gaussian'))
+```
+
+Both of these models show significant differences in respirometry rate with different experiment dates. However, because the GLMM that I ran with experiment date as the random effect did not show any significant differences in respirometry rate across populations despite accounting for the known effect of experiment date, I think we can be sure there is no difference in respirometry rate across populations. This is especially true because p values given by the GLMM are not close to the 0.05 threshold, and therefore it is very unlikely that a greater sample size would influence this result. 
+
+##Model Validation
+
+Here I present some basic model validation of the GLMM with population as the fixed effect and experiment date as the random effect.
+
+```{r residual plot, echo=FALSE}
+mod<- glmmTMB(rate.output~population+(1|exp_date), data = meg_resp_calc, family = 'gaussian')
+
+mod_resid<-residuals(mod, type = 'response')
+mod_fitted<- fitted.values(mod)
+plot(mod_resid~mod_fitted)
+hist(mod_resid)
+qqline(mod_resid)
+```
+
+The residuals seem to be random, have very little pattern, and are normally distributed around zero. From the qq plot, it looks like the residuals do seem to deviate from normality somewhat on the tail ends but otherwise seem to be relatively normal.  
+
+
+

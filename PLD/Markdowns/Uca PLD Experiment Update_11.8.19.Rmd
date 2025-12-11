@@ -1,0 +1,240 @@
+---
+title: "Uca PLD Experiment Update"
+author: "Jori Barley"
+output:
+  word_document: default
+  pdf_document: default
+---
+
+```{r, setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(dplyr)
+library(lattice)
+library(ggplot2)
+library(usmap)
+library(raster)
+library(maps)
+library(mapdata)
+options(tinytex.verbose = TRUE)
+```
+
+```{r, data, include=FALSE}
+setwd('~/Documents/Masters Thesis/Data/Stats/Uca Development')
+uca<-read.csv('Uca Development Data.csv')
+uca.new<-read.csv('Uca_Late spawn larvae count.csv')
+sites<-read.csv('uca_collection_sites.csv')
+```
+
+### Introduction
+This purpose of this document is to provide an update for the first summer of experiments testing changes in pelagic larval duration in *Uca pugnax* because of warming the in the Gulf of Maine. I have provided an update on the settlement rate, differences in pelagic larval duration (PLD) and preliminary model fitting, and Cape Cod buoy temperature data. 
+
+## Collection Sites
+We collected ovigerous *U. pugnax* from six sites along the coast of Massachusetts. These were dictated by Sanford et al. (2006) collection sites. As of 2004, the range limit of *U. pugnax* was North Scituate, however in 2014 their range had expanded to New Hampshire (Johnson 2014). For our northern site, we picked a location (Gloucester) where *U. pugnax* was absent in 2004. Below, you will find a map of these sites.
+
+```{r collection site map, echo=FALSE}
+us<-getData('GADM',country='US',level=1)
+plot(us,xlim=c(-71,-69.5), ylim=c(41.2, 42.7), col='gray80',border='gray40',axes=T,las=1)
+points(sites$lon, sites$lat, col='black', cex=1.2, pch=17)
+```
+
+
+###Pelagic Larval Duration
+We wanted to look at the differences in larval duration from 2004 to 2019, given rapid ocean warming in the Gulf of Maine. Sanford et al. found a counter-gradient variation pattern in the larval duration of *U. Pugnax* because of a stronger temperature selection filter at the north site. Our aim was to test how relaxation of this selection filter due to warming would affect average larval duration at northern sites compared to interior, or southern. sites.
+
+```{r, PLD, include=FALSE }
+
+setwd('~/Documents/Masters Thesis/Data/Stats/Uca Development')
+dataset<-read.csv('Uca Development Data.csv')
+#Note, Brian created a "PLD" column in the data file by substracting Date with Experiment Start Date in Excel
+str(dataset)
+
+#never start your column headers with numbers or symbols, R behaves oddly
+names(dataset)[names(dataset)=="X..of.Megalopae"]<-c("count") #rename the dataframe columns
+names(dataset)[names(dataset)=="X..live.larvae.left"]<-c("larvae_remaining") #rename the dataframe columns
+
+#elongate the data
+dataset.expanded = dataset[0,]                   #first create new dataframe with headers only, no rows but all columns)
+for (i in 1:length(dataset$count))               #constrain the for loop space
+{
+  if(dataset$count[i]>0)                         #if the "count" is positive, proceed as is, if 0, then nothing
+  {
+    dataset.add.count = dataset[rep(i,dataset$count[i]),]  #create a new dataset, based on the number of counts, using "rep"
+    dataset.add.count$count=1                              #creates a variable called count, gives it a 1
+    dataset.expanded=rbind(dataset.expanded, dataset.add.count) #row bind of the empty dataframe with headers alone and the new repeated dataframe
+  }
+}
+```
+
+Below is a histogram of pelagic larval duration data collected in 2019. This shows that Gloucester (northern site) might have significantly shorter larval duration, though we are still in the early stages of analysis.
+```{r, PLD2, echo=FALSE }
+ggplot(data=dataset.expanded, aes(x=PLD))+geom_histogram(bins=11)+facet_grid(Population~.)
+
+```
+
+```{r, PLD mean, include=FALSE }
+library(tidyr)
+library(dplyr)
+str(dataset.expanded)
+dataset.expanded$ID.Number<-factor(dataset.expanded$ID.Number)
+table(dataset.expanded$PLD,dataset.expanded$Population)
+
+PLD.mean<-tapply(dataset.expanded$PLD,list(dataset.expanded$ID.Number,dataset.expanded$Population), mean)
+data.summary<-data.frame(PLD.mean)
+data.summary$mother<-row.names(data.summary)
+data.summary$year<-2019
+data.summary
+data.summary.long<-gather(data.summary, population, PLD, UGL:UWT)
+
+PLD.n<-tapply(dataset.expanded$PLD,list(dataset.expanded$ID.Number,dataset.expanded$Population),length)
+PLD.sd<-tapply(dataset.expanded$PLD,list(dataset.expanded$ID.Number,dataset.expanded$Population), sd)
+PLD.sem<-PLD.sd/sqrt(PLD.n)
+data.summary2<-data.frame(PLD.sem)
+data.summary2$mother<-row.names(data.summary2)
+data.summary2$year<-2019
+data.summary2
+data.summary.long2<-gather(data.summary2, population, SEM, UGL:UWT)
+
+data.summary3<-data.frame(PLD.n)
+data.summary3$mother<-row.names(data.summary3)
+data.summary.long3<-gather(data.summary3, population, N, UGL:UWT)
+
+summary<-merge(x=data.summary.long, y=data.summary.long2)
+summary2<-merge(x=summary,y=data.summary.long3)
+
+str(summary)
+summary$population<-factor(summary$population)
+summary$mother<-factor(summary$mother)
+str(summary)
+
+```
+
+
+We can also compare 2019 data to the data collected in 2003/2004 by Eric Sanford. 
+```{r, PLD comparision, include=FALSE}
+crab<-read.csv("PLD summary means 2019-09-17 plus Sanfords data.csv")
+str(crab)
+summary(crab)
+crab$year<-factor(crab$year)
+crab.scituate<-filter(crab,population == "UNS")
+crab.2019<-filter(crab, year == "2019")
+crab.2019$population<-factor(x = crab.2019$population,levels =c('UGL','UNS','UWT','UHA','UWD'), labels = c("Gloucester", "Scituate","Wellfleet", "Harwich", "Dennis"))
+
+
+crab$population<-factor(x = crab$population,levels =c('UGL','UNS','UDU','UWT','UHA','UWD'), labels = c("Gloucester", "Scituate","Duxbury","Wellfleet", "Harwich", "Dennis"))
+crab$year<-factor(x = crab$year, levels = c("2019","2004","2003"))
+```
+
+```{r, PLD comparison graph, echo=FALSE, warning=FALSE}
+ggplot(crab, aes(x=population,y=PLD, fill=year))+geom_boxplot(position  = position_dodge())+coord_flip()+
+  scale_x_discrete(limits=rev(levels(crab$population)))+scale_fill_grey(start=0.1, end=.9)+labs(y="Larval duration (days)", x="Population")
+```
+
+It is easy to see that variation is different between populations, which could be indicative of weaker selection filters at those sites. For example, Wellfleet seems to have a much wider distribution of PLD than Gloucester, which could be because of a longer period of time that coastal oceans are above 18 degrees C, allowing both fast and long devloping larvae to develop to megalopal stage.
+
+###Cape Cod Bay Temperatures
+
+The buoy in the Cape Cod Bay has limited data history, but we can still look at trends from October 2016-present. I have extracted these data to explore if there are any trends over the past three years. In the future, I will extract data from other buoys in the Gulf of Maine, so this is just a start.
+
+First, there seems to be a gap in data in March of 2019. I am not sure what is causing this currently, but I am looking into it. Second, if we look at the ranges of temperatures for each year, we can see a slight upward trend in the extreme warm temperatures. The winter cold temperatures do not seem to be changing very much over the past three years. 
+```{r, Buoy Data, include=FALSE}
+##Libraries
+library(rerddap)
+library(leaflet)
+library(ncdf4)
+library(ggplot2)
+
+####January####
+##input data-lets start with June
+temp.jan<-read.csv('CCtempdata_Jan19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.jan<-temp.jan[,c(6,16)]
+
+####February####
+##input data-lets start with June
+temp.feb<-read.csv('CCtempdata_Feb19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.feb<-temp.feb[,c(6,16)]
+
+####March####
+##input data-lets start with June
+temp.march<-read.csv('CCtempdata_March19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.march<-temp.march[,c(6,16)]
+
+ #right now march and feb are the same data?
+####April####
+##input data-lets start with June
+temp.apr<-read.csv('CCtempdata_April19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.apr<-temp.apr[,c(6,16)]
+
+####May####
+##input data-lets start with June
+temp.may<-read.csv('CCtempdata_May19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.may<-temp.may[,c(6,16)]
+
+####June####
+##input data-lets start with June
+temp.june<-read.csv('CCtempdata_June19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.june<-temp.june[,c(6,16)]
+
+####July####
+##input data-lets start with June
+temp.july<-read.csv('CCtempdata_July19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.july<-temp.july[,c(6,16)]
+
+
+####August####
+##input data-lets start with June
+temp.aug<-read.csv('44090_Aug19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.aug<-temp.aug[,c(6,16)]
+
+##Combine all datasets using rbind?####
+temp<-rbind(temp.jan,temp.feb,temp.march,temp.apr,temp.may,temp.june,temp.july,temp.aug)
+head(temp)
+
+
+#ok wait, I need to convert month/day/year columns into one date column? not sure how to do that...
+
+
+
+#Fuck rnoaa package, read in data mysel####
+temp16<-read.csv('44090_2016data.csv')
+temp17<-read.csv('44090_2017data.csv')
+temp18<-read.csv('44090_2018data.csv')
+
+temp16<-temp16[,c(6,16)]
+temp17<-temp17[,c(6,16)]
+temp18<-temp18[,c(6,16)]
+
+#combine datasets from different years####
+#read in other data from past years
+temp<-rbind(temp16,temp17,temp18,temp.jan,temp.feb,temp.march,temp.apr,temp.may,
+            temp.june,temp.july,temp.aug)
+
+#maybe aggregate() would be better
+dmean2<-aggregate(x=temp$WTMP,by=list(temp$date),FUN=mean)
+#making the aggregate thing a dataframe
+tempdf<-data.frame('date'=as.Date(dmean2$Group.1,format='%m/%d/%Y'),'mean.temp'=c(dmean2$x))
+```
+
+```{r, Buoy Data Graph, echo=FALSE}
+plot(tempdf$mean.temp~tempdf$date, ylim=c(0,25), ylab='Daily Mean Temperature (C)',
+     xlab='Year', main= 'Cape Cod Bay Daily Mean Temperatures', pch=16, col=adjustcolor(3,alpha.f = 0.2))
+```
+
+## Next Steps
+
+We are continuing our analysis of these data. In the meantime, we also have plans to continue looking into 2019 ocean temperatures to try an explain some of the variation we see in our dataset.

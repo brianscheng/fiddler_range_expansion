@@ -1,0 +1,313 @@
+---
+title: "Uca PLD Experiment Update"
+author: "Jori Barley"
+output:
+  word_document: default
+  pdf_document: default
+---
+
+```{r, setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyr)
+library(AICcmodavg)
+library(glmmTMB)
+library(dplyr)
+library(lattice)
+library(lme4)
+library(ggplot2)
+library(usmap)
+library(raster)
+library(maps)
+library(mapdata)
+options(tinytex.verbose = TRUE)
+```
+
+```{r, data, include=FALSE}
+setwd('~/Documents/Masters Thesis/Data/Stats/Uca Development')
+uca<-read.csv('Uca Development Data.csv')
+uca.new<-read.csv('Uca_Late spawn larvae count.csv')
+sites<-read.csv('uca_collection_sites.csv')
+crab1<-read.csv('sanford_barley_combined.csv')
+crab1$pop_mom_year<-paste(crab1$population,crab1$mom,crab1$year) #making column for the random effect
+crab1$pop_mom_year<-factor(crab1$pop_mom_year) #making sure this column is a factor
+```
+
+### Introduction
+This purpose of this document is to provide an update for the first summer of experiments testing changes in pelagic larval duration in *Uca pugnax* because of warming the in the Gulf of Maine. I have provided an update on the settlement rate, differences in pelagic larval duration (PLD) and preliminary model fitting, and Cape Cod buoy temperature data. 
+
+### Rationale
+#Question #1: Is there a pattern of counter-gradient variation in *U. pugnax* popluations through time? 
+Counter-gradient variation is theory that focuses on populations of the same species that exist along a gradient (in this case a temperature gradient) exhibit phenotypes counter to what you might expect. This theory incorporates how populations can locally adapt to spcific environemntal conditions of its micro or macro habitat. Local adaptation at the leading edge of a species range can allow for expansion because the phenotypes present are likely more adapted to the often less suitable conditions of areas not in a species range. Studying the changes in this pattern allows us to understand the mechanisms underlying range limits and range expansions, which are observed across taxa but are poorly understood. In the case of *U. pugnax*, larvae finish development faster in northern (edge) populations compared to southern (interior) populations. This is counter to what you might expect because colder temperatures in the north should slow down development, therefore making edge populations develop at a slower rate. However, *U. pugnax* larvae experience a selection filter in northen populations because ocean temperatures are optimal for development for a shorter period of time, allowing only the faster developing larvae to survive. *U. pugnax* is currently experiencing an active range expansion into the Gulf of Maine, a rapidly warming system, making this species a good model to study mechanisms of range expasion due to ocean warming. Our aim is to investigate the counter-gradient variation exhibited by *U. pugnax* through time using both a dataset collected by Sanford et al. (2006) as well as data from a replicated experiment in 2019. This research will allow us to confirm that this species exhibits counter-gradient variation as well as investigate the role of this pattern on the mechanisms of range expansion.
+
+#Question #2: Is there a difference in development time in two populations over time?
+Sanford et al. (2006) found that there is a temperature threshold (18C) at which *U. pugnax* larvae can finish development. It was hypothesized that the reason counter-gradient variation was observed was because a selection filter was acting upon the larvae, as ocean temperatures are 18C or higher for a shorter period of time in northern populations. As said before, this allows only the faster developing larvae to survive. As the ocean warms, however, we would expect average development rates of *U. pugnax* to slow because of a weakening selection filter. Our aim was to compare the average larval development rates from Sanford et al. (2006) data to present 2019 data to see if there is change in larval duration. Specifically, we looked at two populations that Sanford et al. focused on: North Scituate and Dennis (Figure 1). We are able to investigate the effect of year and population on pelagic larval duration, giving us the ability to specifically investigate ocean warming effects on *U. pugnax* larval physiology.
+
+#Question #3: How has larval development time changed in five sites over two years? (2004-2019)
+We can also look at how larval duration is changing at a larger spatial scale, as individuals were collected from five populations in both 2004 and 2019. This allows us to investigate changes in larval physiology over a larger spatial scale, as these changes might not be homogenous across all populations. Ocean warming is variable across space, especially in areas with a large geographic break such as Cape Cod. This analysis will allow us to make inferences about how ocean warming will affect *U. pugnax* as a whole because populations in the interior of the range as well as range edge were sampled.
+
+## Collection Sites
+We collected ovigerous *U. pugnax* from six sites along the coast of Massachusetts. These were dictated by Sanford et al. (2006) collection sites, which were sampled over 2003 and 2004 summers. They produced two datasets: in 2003, they collected *U. pugnax* from two populations (the edge- Scituate and interior-Dennis) and tested larval duration over a range of temperatures to determine the thermal threshold for larval development; in 2004, they collected crabs from five populations to test the generality of the temperature threshold they found in 2003 (18C). For my study, I collected crabs from all five of Sanford et al. sites as well as a more northern site, as *U. pugnax* has expanded since 2004.
+
+As of 2004, the range limit of *U. pugnax* was North Scituate, however in 2014 their range had expanded to New Hampshire (Johnson 2014). For our northern site, we picked a location (Gloucester) where *U. pugnax* was absent in 2004. Below, you will find a map of these sites.
+
+```{r collection site map, echo=FALSE}
+us<-getData('GADM',country='US',level=1)
+sites.sp<-filter(sites, location=='Scituate'| location=='Dennis')
+site.ugl<-filter(sites, location=='Gloucester')
+plot(us,xlim=c(-71,-69.5), ylim=c(41.2, 42.7), col='gray80',border='gray40',axes=T,las=1)
+points(sites$lon, sites$lat, col='black', cex=1.2, pch=17)
+points(sites.sp$lon, sites.sp$lat, col='red',cex=1.2, pch=17)
+points(site.ugl$lon, site.ugl$lat, col='blue',cex=1.2, pch=17)
+legend(x='topright', legend =c('Sampled 2019','Sampled 2003, 2004, 2019','Sampled 2004 and 2019'), col=c('blue','red','black'),cex=1.2, pch=17 )
+```
+As a note, Duxbury was sampled in 2019, but we had very low survival from that population and therefore do not have larval duration for that population for 2019.
+
+### Settlement rate 
+We had some issues with larval survival through the development stages. Here, I look at the settlement rate per jar. Each replicate jar initially contained 40 sibling larvae from one female crab. We attmpted to have six female crabs (and therefore 6 jars) per population, but ran into some problems in attaining this goal. This is mostly because we failed in synchronyzing spawning during the early part of the summer and tried to collect more crabs from most populations. We had variable success in rearing later season larvae to the megalopal stage, possibly because maternal input decreases as the season progresses. Therefore, later season larvae were ultimately thrown out because of severe decreases in survival. 
+
+Another note: because of variable survival rates across jars, data from this season is hard to interpret because we cannot distinguish between an effect of population and an effect of culture inadequacies. However, we are still seeing some intersting patterns, and with an extra season, we should be able to parse out these effects.
+
+```{r, settlement rate, echo=FALSE}
+##sum all megalopae in each jar that settled
+uca.sum<-aggregate(x=uca$X..of.Megalopae, by=list(uca$Population,uca$ID.Number), FUN=sum)
+#average number of megalopae settled by population
+uca.mean<-aggregate(x=uca.sum$x, by=list(uca.sum$Group.1), FUN=mean)
+#Settlement rate by population
+uca.mean$SR<-uca.mean[,2]/40
+uca.mean$SRpercent<-uca.mean[,3]*100
+
+##ok fuck it lets use ggplot
+#first I think I have to make a dateframe of the data
+df1<-data.frame('Population'=c('UGL','UHA','UNS','UWD','UWT'),'Mean.Megalopae'=uca.mean$x,
+               'SR'=uca.mean$SR, 'SR.Percent'=uca.mean$SRpercent, 'SEM'=c(0.04732424,0.07730823,0.15000000,0.04213075,0.05942432))
+aplot<-ggplot(df1, aes(x=Population,y=SR)) + 
+       geom_bar(stat = 'identity',color='black',position=position_dodge()) +
+       geom_errorbar(aes(ymin=SR-SEM,ymax=SR+SEM), width=.2,position = position_dodge(.9))
+aplot + ylab('Settlement Rate') + xlab('Population') + ggtitle('Mean setllement rate per jar by population') #allows you to change the axis labels and title
+#now has SEM istead of SD, ready to move over into the markdown
+
+```
+
+Overall, the settlement rate is between 15-20% (mean 17.975, +/-2.9) for all populations per jar. We can also visualize this by the sample size (in megalopae) for each population:
+
+```{r, N, include=FALSE}
+crab<-read.csv("PLD summary means 2019-09-17 plus Sanfords data.csv")
+str(crab)
+summary(crab)
+crab$year<-factor(crab$year)
+crab.scituate<-filter(crab,population == "UNS")
+crab.2019<-filter(crab, year == "2019")
+crab.2019$population<-factor(x = crab.2019$population,levels =c('UGL','UNS','UWT','UHA','UWD'), labels = c("Gloucester", "Scituate","Wellfleet", "Harwich", "Dennis"))
+
+crab$population<-factor(x = crab$population,levels =c('UGL','UNS','UDU','UWT','UHA','UWD'), labels = c("Gloucester", "Scituate","Duxbury","Wellfleet", "Harwich", "Dennis"))
+crab$year<-factor(x = crab$year, levels = c("2019","2004","2003"))
+```
+
+
+```{r, N barplot, echo=FALSE, warning=FALSE}
+ggplot(crab.2019, aes(x=population, y=N))+geom_bar(stat="identity")+
+  scale_x_discrete(limits=rev(levels(crab.2019$population)))+labs(y="Sample size (megalopal count)", x="Population")
+```
+
+###Question #1: Is there a pattern of counter-gradient variation in *U. pugnax* popluations through time? 
+```{r, Q1, include=FALSE }
+crab03<-filter(crab1, year=='2003')
+crab03$population<-factor(crab03$population,
+  levels=c("Dennis","Scituate"), ordered=TRUE)
+crab04<-filter(crab1, year=='2004')
+crab04$population<-factor(crab04$population, 
+  levels=c("Dennis","Harwich","Wellfleet",'Duxbury',"Scituate"), ordered=TRUE)
+crab19<-filter(crab1, year=='2019')
+crab19$population<-factor(crab19$population, 
+  levels=c("Dennis","Harwich","Wellfleet","Scituate","Gloucester"), ordered=TRUE)
+```
+First, I analyzed the data that we collected in 2019 to investigate counter gradient variation in the current *U. pugnax* populations. Below are histograms of pelagic larval duration across all populations in each year data was collected. These show a general skew in each distribution, indicating that poisson or negative binomial is most likely the best error model to use.
+```{r, Q1 2019pld hist, echo=FALSE}
+par(mfrow=c(1,3))
+hist(crab03$pld, main='2003 PLD Data', xlab='Pelagic Larval Duration (days)', xlim=c(30,55))
+hist(crab04$pld, main='2004 PLD Data', xlab='Pelagic Larval Duration (days)', xlim=c(30,55))
+hist(crab19$pld, main='2019 PLD Data', xlab='Pelagic Larval Duration (days)', xlim=c(32,44), ylim=c(0,35))
+
+```
+Given the skew shown in the distribution and results from preliminary model fitting, I ran a generalized linear mixed model (GLMM) with either a poisson or negative binomial error structure for each year seperateley. All three models were run with a fixed effect of population and a random effect of the mother/jar each larvae belonged to. Below
+```{r, Q1 pld graphs, echo=FALSE}
+par(mfrow=c(1,3))
+pld03<-ggplot(crab03, aes(x=population, y=pld))
+pld03+geom_boxplot(position =position_dodge())+
+  labs(y="Larval duration (days)", x="Population")+
+  coord_flip()+ggtitle('2003 PLD Data')
+pld04<-ggplot(crab04, aes(x=population, y=pld))
+pld04+geom_boxplot(position =position_dodge())+
+  labs(y="Larval duration (days)", x="Population")+
+  coord_flip()+ggtitle('2004 PLD Data')
+pld19<-ggplot(crab19, aes(x=population, y=pld))
+pld19+geom_boxplot(position =position_dodge())+
+  labs(y="Larval duration (days)", x="Population")+
+  coord_flip()+ggtitle('2019 PLD Data')
+```
+Sanford et al. (2006) found counter-gradient variation in 2003, but not in 2004. They hypothesized that ocean temperature differences in those two years caused the differences in larval duration. My data also do not show a counter-gradient variation pattern, and we hypothesize this could be because of two reasons: 1) Ocean temperatures could have been warmer than usual like it was hypothesized to be the case for the 2004 data, weakening the signal for counter-gradient variation; or 2) the culture conditions were less than optimal, leading to high variability in survival and larval development duration. Based on these data, we could conclude that counter-gradient variation in larval evelopment is present in the leading edge of *U. pugnax*, but that it is highly dependent on the strength of the selection filter in the north compared to the interior populations.
+
+###Question #2: Is there a difference in development time in two populations over time?
+We are interested in the effects of ocean warming on larval duration. Because the Gulf of Maine has experienced rapid warming in recent past, we hypothesize that average larval duration should increase because warming, which would weaken the selection filter. Using data that was collected in 2003, 2004, and 2019 for larval durations from two populations, we can investigate the effects of ocean warming on pld. Below are boxplots of larval duration for each year for both the Scituate and Dennis populations.
+```{r, Q2 pld graphs setup, include=FALSE}
+crab03<-filter(crab1, year=='2003')
+crab03$population<-factor(crab03$population, levels=c('Dennis', 'Scituate'))
+crab04sd<-filter(crab1, year=='2004', population=='Scituate'|population=='Dennis')
+crab04sd$population<-factor(crab04sd$population, levels=c('Dennis', 'Scituate'))
+crab19sd<-filter(crab1, year=='2019', population=='Scituate'|population=='Dennis')
+crab19sd$population<-factor(crab19sd$population, levels=c('Dennis', 'Scituate'))
+crab.all<-filter(crab1, population=='Scituate'|population=='Dennis')
+crab.all$population<-factor(crab.all$population, levels=c('Dennis', 'Scituate'))
+crab.all$year<-factor(crab.all$year, levels = c('2003','2004','2019'))
+```
+
+```{r, Q2 pld graphs, echo=FALSE}
+#2003 Scituate/Dennis
+pld03<-ggplot(crab03, aes(x=population, y=pld))
+pld03+geom_boxplot(position =position_dodge())+
+  labs(y="Larval duration (days)", x="Population")+
+  coord_flip()+ggtitle('2003 Scituate and Dennis PLD comparison')
+#2004 Scituate/Dennis
+pld04sd<-ggplot(crab04sd, aes(x=population, y=pld))
+pld04sd+geom_boxplot(position =position_dodge())+
+  labs(y="Larval duration (days)", x="Population")+
+  coord_flip()+ggtitle('2004 Scituate and Dennis PLD comparison')
+#2019 Scituate/Dennis
+pld19sd<-ggplot(crab19sd, aes(x=population, y=pld))
+pld19sd+geom_boxplot(position =position_dodge())+
+  labs(y="Larval duration (days)", x="Population")+
+  coord_flip()+ggtitle('2019 Scituate and Dennis PLD comparison')
+##hmm all on same graph better?
+pldsd<-ggplot(crab.all, aes(x=population, y=pld, fill=year))
+pldsd+geom_boxplot(position =position_dodge())+
+  scale_x_discrete(limits=rev(levels(crab.all$population)))+
+  labs(y="Larval duration (days)", x="Population")
+```
+These graphs as well as preliminary anaysis shows that larval duration at the leading edge of *U. pugnax* could be slowing in the northern population (Scituate) and not significantly changing in interior populations. A very complimentary part of this story, of course, is the comparison of sea surface temperatures for each year. This is the next thing that I plan on doing to complete this dataset.
+
+###Question #3: How has larval development time changed in five sites over two years? (2004-2019)
+Another line of inquiry is how pelagic larval duration is changing over a larger spatial scale because of ocean warming. Sanford et al. (2006) collected crabs from five different populations which were resampled in 2019 to investigate diffreences in pld. This has the potential to understand the evolutionary changes across populations as a result of ocean warming.
+```{r, Q3 PLD, include=FALSE }
+data<-filter(crab1, population!='Duxbury')
+data<-filter(data, population!='Gloucester')
+data$population<-droplevels(data$population) #erases unused levels in the chosen variable
+data$year<-factor(data$year, levels=c('2003','2004','2019'))
+data$population<-factor(data$population, levels=c('Dennis','Harwich','Wellfleet','Scituate'))
+str(data)
+summary(data)
+```
+
+```{r, Q3 PLD graph, echo=FALSE}
+pld.comp<-ggplot(data, aes(x=population, y=pld, fill=year))
+pld.comp+geom_boxplot(position =position_dodge())+
+  scale_x_discrete(limits=rev(levels(data$population)))+
+  labs(y="Larval duration (days)", x="Population")
+```
+There seems to be heterogeneous responses in changes in PLD across populations. We predicted that larval durations in 2019 would be slower than earlier data in all sampled populations because of the general warming trends on the east coast. However, our data show that in some populations, larval duration is slowing but in others, pld has gotten faster. Both Harwich and Dennis populations seem to have sped up development times. This is unlikely to be the effect of poor culture conditions, as that would most likely result in slower larval durations. Because both of these populations are on the southern side of Cape Cod, we hypothesized that this could be caused by a decrease in ocean temperatures on the southern edge. Preliminary models show a slight significant difference in pld at the Harwich population from 2004 to 2019.
+
+###Cape Cod Bay Temperatures
+
+The buoy in the Cape Cod Bay has limited data history, but we can still look at trends from October 2016-present. I have extracted these data to explore if there are any trends over the past three years. In the future, I will extract data from other buoys in the Gulf of Maine, so this is just a start.
+
+First, there seems to be a gap in data in March of 2019. I am not sure what is causing this currently, but I am looking into it. Second, if we look at the ranges of temperatures for each year, we can see a slight upward trend in the extreme warm temperatures. The winter cold temperatures do not seem to be changing very much over the past three years. 
+```{r, Buoy Data, include=FALSE}
+##Libraries
+library(rerddap)
+library(leaflet)
+library(ncdf4)
+library(ggplot2)
+
+####January####
+##input data-lets start with June
+temp.jan<-read.csv('CCtempdata_Jan19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.jan<-temp.jan[,c(6,16)]
+
+####February####
+##input data-lets start with June
+temp.feb<-read.csv('CCtempdata_Feb19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.feb<-temp.feb[,c(6,16)]
+
+####March####
+##input data-lets start with June
+temp.march<-read.csv('CCtempdata_March19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.march<-temp.march[,c(6,16)]
+
+ #right now march and feb are the same data?
+####April####
+##input data-lets start with June
+temp.apr<-read.csv('CCtempdata_April19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.apr<-temp.apr[,c(6,16)]
+
+####May####
+##input data-lets start with June
+temp.may<-read.csv('CCtempdata_May19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.may<-temp.may[,c(6,16)]
+
+####June####
+##input data-lets start with June
+temp.june<-read.csv('CCtempdata_June19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.june<-temp.june[,c(6,16)]
+
+####July####
+##input data-lets start with June
+temp.july<-read.csv('CCtempdata_July19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.july<-temp.july[,c(6,16)]
+
+
+####August####
+##input data-lets start with June
+temp.aug<-read.csv('44090_Aug19.csv', header = TRUE)
+
+##get rid of all extra meta data that I don't need
+temp.aug<-temp.aug[,c(6,16)]
+
+##Combine all datasets using rbind?####
+temp<-rbind(temp.jan,temp.feb,temp.march,temp.apr,temp.may,temp.june,temp.july,temp.aug)
+head(temp)
+
+
+#ok wait, I need to convert month/day/year columns into one date column? not sure how to do that...
+
+
+
+#Fuck rnoaa package, read in data mysel####
+temp16<-read.csv('44090_2016data.csv')
+temp17<-read.csv('44090_2017data.csv')
+temp18<-read.csv('44090_2018data.csv')
+
+temp16<-temp16[,c(6,16)]
+temp17<-temp17[,c(6,16)]
+temp18<-temp18[,c(6,16)]
+
+#combine datasets from different years####
+#read in other data from past years
+temp<-rbind(temp16,temp17,temp18,temp.jan,temp.feb,temp.march,temp.apr,temp.may,
+            temp.june,temp.july,temp.aug)
+
+#maybe aggregate() would be better
+dmean2<-aggregate(x=temp$WTMP,by=list(temp$date),FUN=mean)
+#making the aggregate thing a dataframe
+tempdf<-data.frame('date'=as.Date(dmean2$Group.1,format='%m/%d/%Y'),'mean.temp'=c(dmean2$x))
+```
+
+```{r, Buoy Data Graph, echo=FALSE}
+plot(tempdf$mean.temp~tempdf$date, ylim=c(0,25), ylab='Daily Mean Temperature (C)',
+     xlab='Year', main= 'Cape Cod Bay Daily Mean Temperatures', pch=16, col=adjustcolor(3,alpha.f = 0.2))
+```
+
+###Next Steps
+To complete this analysis, I will do a more detailed look at ocean temperatures in the Guld of Maine and Cape Cod Bay. I am currently working on a GIS project looking at changes in sea surface temperatures since 2003. This should allow me to analyze differences temperature changes across the sites that I sampled from and match what we are seeing in *U. pugnax* larval development with the temperatures that individuals are experiencing. Looking towards this upcoming summer, because we had low survival we are planning on rerunning this experiment a second time. This will not only allow us to confirm the findings that we have from our 2019 data, but expand sampling efforts into more northern locations to look at larval development ing the current range edge population.

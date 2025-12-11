@@ -1,0 +1,49 @@
+---
+title: "EDA of Eric Sanford's spawning data (Minuca pugnax)"
+author: "Jordanna Barley"
+date: "7/21/2020"
+output: word_document
+---
+
+```{r setup, include=FALSE}
+require(here)
+require(tidyverse)
+
+crab<- read.csv(here('PLD','Data','Uca_brooding_Sanford.csv'))
+crab<- crab %>% 
+  select(site, sampling_start_date, ovig, total, percent_brooding) %>% 
+  drop_na()
+```
+Spawning data were collected by Sanford et al. in the summer of 2004 for *Minuca pugnax* across population. Authors sampled females from May 10, 2004 to August 25, 2004. These data allow us to look at how may females have eggs at sites surveyed during the summer months, however they do not characterize the stage of the egg mass. Therefore, we cannot estimate when these ovigerous females would release their eggs. 
+
+
+Raw data: how many ovigerous females were found at each site over time?
+```{r initial EDA}
+str(crab)
+crab %>% 
+  ggplot(aes(x=sampling_start_date, y=ovig, color=site))+
+  geom_point(position = 'jitter')+
+  theme_classic()+
+  ylab('Number of ovigerous females')+
+  xlab('Sampling start date')
+
+crab %>% 
+  ggplot(aes(x=sampling_start_date, y=ovig, color=site))+
+  geom_bar(stat = 'identity', position = 'dodge', aes(fill=site))+
+  theme_classic()+
+  ylab('Number of ovigerous females')+
+  xlab('Sampling start date')
+
+```
+
+Porportional data: what the is percent of ovigerous females of the total females found at each site over time?
+
+```{r}
+crab %>% 
+  ggplot(aes(x=sampling_start_date, y=percent_brooding, fill=site))+
+  geom_bar(stat='identity', position='dodge', aes(fill=site))+
+  theme_classic()+
+  ylab('Percent ovigerous females')+
+  xlab('Sampling start date')
+```
+

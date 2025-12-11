@@ -1,0 +1,269 @@
+---
+title: "Minuca data exploration and preliminary models"
+author: "Jordanna Barley"
+date: "10/5/2022"
+output: word_document
+---
+
+```{r setup, include=FALSE}
+require(here)
+require(R2admb)
+require(glmmTMB)
+require(lubridate)
+require(multcomp)
+source(here('PLD','R Code','00_dataclean.R')) #calling environmental vars 
+
+data$jar_id<-as.factor(data$jar_id)
+minuca22$jar_id<-as.factor(minuca22$jar_id)
+```
+
+## 2022 data
+
+I am going to start with data collected this past summer (2022). Starting with some visualization:
+```{r 2022 plots, echo=FALSE, warning=FALSE}
+#histogram wrap of pld by population
+minuca22 %>%
+  ggplot(aes(x=pld))+
+  geom_histogram()+
+  facet_wrap(~population)+
+  theme(axis.title.x = element_text(size = 14),
+        axis.title.y = element_text(size = 14), 
+        axis.text.x = element_text(size = 14), 
+        axis.text.y = element_text(size = 14), 
+        strip.text.x = element_text(size = 14),
+        strip.text.y = element_text(size = 14))+
+  xlab('Pelagic Larval Duration')
+  
+#looking at the spread of pld by population with mean
+minuca22 %>% 
+  mutate(population=factor(population, levels = c('cushman','painter','dennis','scituate'))) %>% 
+  ggplot(aes(x=population, y=pld, fill=population))+
+  geom_boxplot(outlier.shape = NA)+
+  geom_point(data= minuca22, aes(x=population, y=pld),position='jitter', alpha=0.4, size=1.5)+
+  theme_classic()+
+  theme(axis.title.x = element_text(size = 14),
+        axis.title.y = element_text(size = 14), 
+        axis.text.x = element_text(size = 14), 
+        axis.text.y = element_text(size = 14), 
+        legend.title = element_text(size = 14), 
+        legend.text = element_text(size = 14))+
+  ylab('Pelagic Larval Duration (days)')
+  
+#difference in pld by date started?
+minuca22$date_started<-factor(minuca22$date_started)
+minuca22 %>% 
+  ggplot(aes(x=date_started, y=pld, color=date_started))+
+  geom_point(position='jitter')+
+  facet_wrap(~population, scales = 'free')+
+  theme(axis.text.x = element_text(angle = 45))
+
+#difference in pld by jar
+minuca22$jar_id<-as.character(minuca22$jar_id)
+minuca22 %>%
+  filter(jar_id!='PA7') %>% #getting rid of jar PA7 because there was only one meg 
+  mutate(jar=case_when(
+    endsWith(jar_id, '1') ~ '1', 
+    endsWith(jar_id, '2') ~ '2', 
+    endsWith(jar_id, '3') ~ '3', 
+    endsWith(jar_id, '4') ~ '4', 
+    endsWith(jar_id, '5') ~ '5', 
+    endsWith(jar_id, '6') ~ '6',
+    endsWith(jar_id, '7') ~ '7', 
+    endsWith(jar_id, '8') ~ '8', 
+    endsWith(jar_id, '9') ~ '9', 
+    endsWith(jar_id, '10')~'10', 
+    endsWith(jar_id, '11')~'11')) %>% 
+  mutate_at(c('jar'), as.factor)%>% 
+  ggplot(aes(x=jar, y=pld, color=jar))+
+  #geom_point(alpha=0.3)+
+  geom_jitter(alpha=0.5, height = 2, width = 0.3)+
+  geom_pointrange(mapping = aes(x = jar, y = pld),
+                  stat = "summary",
+                  fun.ymin = min,
+                  fun.ymax = max,
+                  fun.y = mean_se, 
+                  size = 1, 
+                  fatten = 2)+
+  facet_wrap(~population, scales = 'free_x')+
+  xlab('Jar')+
+  ylab('PLD')+
+  theme(legend.position = 'none')
+ 
+```
+
+Quick GLMM for just the 2022 data, population is the fixed effect, jar is a random effect. In line with what we expected-evidence that there is counter-gradiant variation in M. pugnax! I am still working on getting a general linear hypothesis test to work with glmm- I might have to run a regular glm to test pair-wise diffrences between all population combinations.
+```{r 2022 model-a, tidy=TRUE}
+minuca22$jar_id<-as.factor(minuca22$jar_id)
+mod22<-glmmTMB(formula=pld~population+(1|jar_id), family='truncated_poisson', data=minuca22)
+summary(mod22) 
+
+mod22_anov<-aov(mod22)
+summary(mod22_anov)
+mod22_tukey <- TukeyHSD(mod22_anov)
+mod22_tukey
+```
+
+```{r 2022 model-a validation, include=TRUE}
+#mod22_resid<-residuals(mod22) THIS SECTION NOT WORKING RIGHT NOW
+#mod22_fitted<-fitted(mod22)
+#plot(mod22_resid~mod22_fitted)
+#hist(mod22_resid)
+#qqnorm(mod22_resid)
+#qqline(mod22_resid)
+```
+This model seems to be a relative good fit- though the points to the right seem to stray pretty far from normal. I could try a negative binomial error distribution instead?
+
+
+Here are the results from the 2022 data if we separate the data by north/south (Scituate and Dennis- North, Painter and Cushman-South) instead of the four populations- as expected, this shows the same relationship as the above model: 
+```{r 2022 model-b, include=FALSE}
+minuca22$population<-as.factor(minuca22$population)
+minuca22<-minuca22 %>% 
+  mutate(north_south=case_when(population=='painter'~'South',
+                               population=='cushman'~'South',
+                               population=='dennis'~'North',
+                               population=='scituate'~'North'))
+```
+```{r 2022 model-c, tidy=TRUE}
+mod22b<-glmmTMB(formula=pld~north_south+(1|jar_id), family='truncated_poisson', data=minuca22)
+summary(mod22b)
+
+mod22b_anov<-aov(mod22b)
+summary(mod22b_anov)
+mod22b_tukey <- TukeyHSD(mod22b_anov)
+mod22b_tukey
+```
+
+## All years- 2003, 2004, 2019, 2022
+
+Here are some plots to visualize PLD across population and years:
+```{r all years plots, echo=FALSE, warnings=FALSE}
+
+data$year<-as.factor(data$year)
+
+data %>% 
+  ggplot(aes(x=population, y=pld, color=population))+
+  geom_jitter(height = 2, width=0.3, alpha=0.3)+
+  facet_wrap(~year, scales = 'free_x')
+
+data %>% 
+  ggplot(aes(x=population, y=pld, color=population))+
+  geom_boxplot()+
+  facet_wrap(~year, scales = 'free_x')
+
+#general histogram
+data %>% 
+  ggplot(aes(x=pld))+
+  geom_histogram()+
+  facet_wrap(~year)
+```
+Here is a preliminary model of the full data set, with population and year as fized effects.
+```{r all year model, tidy=TRUE}
+full.mod<-glmmTMB(formula=pld~population+year+(1|jar_id), family='truncated_poisson', data=data) #takes a long time
+summary(full.mod)
+```
+
+```{r, all years model overdispersion, echo=FALSE}
+#full.mod_resid<-summary(full.mod)$residuals
+#full.mod_fitted<-summary(full.mod)$fitted
+#plot(full.mod_resid~full.mod_fitted)
+#hist(full.mod_resid)
+#qqnorm(full.mod_resid)
+#qqline(full.mod_resid)
+```
+It seems like there could be overdispersion with this model, and the right of the qqnorm plot seems to match that of the 2022 data. Below are results from zero-truncated negative binomial errordistributions 1 and 2. 
+
+```{r full mod neg binomial 1, include=TRUE}
+full.mod_nb<-glmmTMB(formula=pld~population+year+(1|jar_id), family='truncated_nbinom1', data=data)
+summary(full.mod_nb)
+#full.mod_nb_resid<-residuals(full.mod_nb)
+#full.mod_nb_fitted<-fitted(full.mod_nb)
+#plot(full.mod_nb_resid~full.mod_nb_fitted)
+#hist(full.mod_nb_resid)
+#qqnorm(full.mod_nb_resid)
+#qqline(full.mod_nb_resid)
+```
+
+```{r full mod neg binomal 2, include=TRUE}
+full.mod_nb2<-glmmTMB(formula=pld~population+year+(1|jar_id), family='truncated_nbinom2', data=data)
+summary(full.mod_nb2)
+#full.mod_nb2_resid<-residuals(full.mod_nb2)
+#full.mod_nb2_fitted<-fitted(full.mod_nb2)
+#plot(full.mod_nb2_resid~full.mod_nb2_fitted)
+#hist(full.mod_nb2_resid)
+#qqnorm(full.mod_nb2_resid)
+#qqline(full.mod_nb2_resid)
+```
+I am not really seeing a difference between the dispersion factor of each of these models. The negative binomial models also spit back a warning that there is a model convergence problem, suggesting that there is not enough data to support the extra parameter in this error distribution. Therefore, it might be using a dispersion parameter of 1, which is essentially a poisson error distribution. This would explain the residuals looking the same. 
+
+## Scituate and Dennis, all years
+
+One of the other questions we had was how did PLD change in two populations over 15 or so years. Below is a boxplot of PLD for both populations and every year:
+```{r dennis and scituate plot, echo=TRUE}
+data %>% 
+  filter(population=='Dennis' | population=='Scituate') %>% 
+  ggplot(aes(x=population, y=pld))+
+  geom_boxplot(outlier.shape = NA)+
+  geom_point(data=data %>% 
+  filter(population=='Dennis' | population=='Scituate'), aes(x=population, y=pld, color=population), alpha=0.4, position = 'jitter')+
+  facet_grid(~year)+
+  theme_bw()+
+  theme(axis.title.x = element_text(size = 14),
+        axis.title.y = element_text(size = 14), 
+        axis.text.x = element_text(size = 14), 
+        axis.text.y = element_text(size = 14), 
+        strip.text.x = element_text(size = 14),
+        strip.text.y = element_text(size = 14), 
+        legend.position = 'none')+
+  labs(x='Population',
+       y='Pelagic Larval Duration (days)')
+```
+
+It might be easier to look at differencces across years for either population separately:
+```{r dennis and sccituate sep plots, echo=TRUE}
+data %>% 
+  filter(population=='Dennis') %>% 
+  ggplot(aes(x=year, y=pld))+
+  geom_boxplot()+
+  ggtitle('Dennis')
+
+data %>% 
+  filter(population=='Scituate') %>% 
+  ggplot(aes(x=year, y=pld))+
+  geom_boxplot()+
+  ggtitle('Scituate')
+```
+Maybe you are picking up on an interesting and surprising trend- and not one that we expected. I expected that PLD in both Scituate and Dennis would either stay the same or increase, because as the GOM warms the selection filter (length of days above 18degC) should have increased. Instead, we are seeing significant results that Both Scituate and Dennis developed faster than in revious years. Below are the summaries for models that were run for just Scituate and Dennis, with year as the fixed effect and jar as the random effect: 
+```{r dennis and scitaute models, tidy=TRUE}
+#just Dennis
+dennis<-data %>% 
+  filter(population=='Dennis')
+mod_dennis<-glmmTMB(formula=pld~year+(1|jar_id), family='truncated_poisson', data=dennis)
+summary(mod_dennis)
+
+#just scituate 
+scituate<- data %>% 
+  filter(population=='Scituate')
+mod_scituate<-glmmTMB(formula=pld~year+(1|jar_id), family='truncated_poisson', data=scituate)
+summary(mod_scituate)  
+
+#together
+den_scit<-data %>% 
+  filter(population=='Dennis' | population=='Scituate')
+den_scit_mod1<-glmmTMB(formula=pld~year+(1|jar_id), family='truncated_poisson', data=den_scit)
+summary(den_scit_mod1)
+
+den_scit_mod2<-glmmTMB(formula=pld~year+population+(1|jar_id), family='truncated_poisson', data=den_scit)
+summary(den_scit_mod2)
+
+den_scit_mod2_resid<-residuals(den_scit_mod2)
+den_scit_mod2_fitted<-fitted(den_scit_mod2)
+plot(den_scit_mod2_resid~den_scit_mod2_fitted)
+hist(den_scit_mod2_resid)
+qqnorm(den_scit_mod2_resid)
+qqline(den_scit_mod2_resid)
+#definitely overdispersed
+
+den_scit_mod3<-glmmTMB(formula=pld~year+population+(1|jar_id), family='truncated_nbinom1', data=den_scit)
+
+```
+

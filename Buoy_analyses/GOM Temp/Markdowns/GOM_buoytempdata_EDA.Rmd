@@ -1,0 +1,238 @@
+---
+title: "GOM Buoy Temperature Data"
+author: "Jordanna Barley"
+date: "7/8/2020"
+output: word_document
+---
+
+```{r setup, include=FALSE}
+require(tidyverse)
+require(here)
+require(lubridate)
+require(plotrix)
+source(here('Buoy Analyses', 'BuoyA01_B01_datacleanup.R'))
+```
+
+
+```{r temp2, include=FALSE}
+a01_mean<- a01 %>% #summarizes all variables by day
+  group_by(date) %>% 
+  summarize(mean_speed=mean(current_speed),
+            mean_direction=mean(current_direction),
+            mean_temp=mean(temp),
+            mean_u=mean(current_u),
+            mean_v=mean(current_v))
+str(a01_mean)
+a01_mean$date<- ymd(a01_mean$date) #again making sure R knows format of the date column
+
+a01$year<- substring(a01$date,1,4)
+a01_mean$year<-substring(a01_mean$date,1,4) #above code to make a01_mean got rid of year column, had to re-do it here
+a01_mean$month<-substring(a01_mean$date,6,7)
+
+a01_summer<- a01_mean %>% #trying to average all variables with only the summer months from each year
+  group_by(month=month(date)) %>% 
+  filter(month>=06) %>% 
+  filter(month<=09) ## now only has the summer months (June-August) for each year
+(levels(droplevels(as.factor(a01_summer$month)))) #checking to make sure that only summer months are kept
+str(a01_summer)
+a01_summer$year<-as.numeric(a01_summer$year) #changing year column to numeric because I want to use geom_smooth to quicly put an lm on my plot
+```
+
+
+## Buoy A01 Temperature EDA
+This data was taken at a depth of 2m. There are other depths availalble from other instruments: 1m, 4m, 50m, and, 51m.
+
+Missing data: 
+*2001: data starts in July (175 days)
+*2002: data missing in February (299 days)
+*2003: data missing in spring (286)
+*2008: data missing in Febrary (347 days)
+*2010: data missing in winter/spring (252 days)
+*2014: data missing in winter, spring, late summer and fall (156 days)
+*2017: data missing in spring (329 days)
+*2018: data missing in fall to the end of the year (270 days)
+*2019: data missing from the beginning of the year to spring (179 days)
+
+How many days are in this data record: 5,915 days, over 19 years (2201-2019)
+```{r temp0, incldue=TRUE}
+a01_mean %>% 
+  tally()
+```
+
+Daily mean temperature faceted by year:
+```{r temp8, echo=FALSE}
+#making new column with just DAY
+a01_mean$day<- substring(a01_mean$date,6,10)
+
+
+a01_mean %>% 
+  ggplot(aes(x=day, y=mean_temp))+
+  geom_point(alpha=0.4)+
+  facet_wrap(~year)
+  
+
+```
+
+
+Plot of the raw temperature data from buoy A01
+```{r temp1, echo=FALSE}
+a01 %>% #this takes about a minute to run
+  ggplot(aes(x=time, y=temp))+
+  geom_point(alpha=0.5)+
+  geom_jitter(position = position_jitter()) +
+  ylab('Ocean temperature (\u00B0C)')+
+  xlab('Time') #not pretty but it works for now
+```
+
+
+Average summer (June-September) temperature for each year:
+```{r temp3, echo=FALSE}
+a01_summer %>% #this is average for June-August for each year
+  group_by(year) %>% 
+  summarise(mean_summer=mean(mean_temp)) %>% 
+  ggplot(aes(x=year, y=mean_summer)) +
+  geom_point()+
+  geom_smooth(method='lm')+
+  theme_classic()+
+  ylab('Summer mean temperature (\u00B0C)')+
+  xlab('Year')
+```
+
+Mean temperature per year:
+```{r, temp4, echo=FALSE}
+a01_mean %>% #this is average temp for the whole year
+  group_by(year) %>% 
+  summarise(mean_temp=mean(mean_temp), sd=sd(mean_temp)) %>% 
+  ggplot(aes(x=year, y=mean_temp))+
+  geom_point()+
+  theme_classic()+
+  geom_smooth(method = 'lm')+
+  ylab('Mean temperature (\u00B0C)')
+```
+
+Days above 18C for summers across time (summers=June-September):
+(any month that has no data point for days above 18 means there were no days above 18 during that month)
+
+```{r temp5, echo=FALSE}
+a01_summer %>% 
+  filter(mean_temp>=18) %>% 
+  group_by(year) %>% 
+  tally() %>% 
+  ggplot(aes(x=year,y=n))+
+  geom_point()+
+  geom_smooth(method='lm')+
+  theme_classic()+
+  xlab('Year')+
+  ylab('Number of summer days above 18 (\u00B0C)')+
+  ggtitle('Buoy A01')
+```
+
+Daily mean temperature across time, with threshold line at 18degrees C:
+```{r temp6, echo=FALSE}
+a01_mean %>% 
+  ggplot(aes(x=date, y=mean_temp))+
+  geom_point(alpha=0.4)+
+  geom_hline(yintercept = 18, linetype='dashed', color='red')+
+  theme_classic()+
+  ylab('Daily mean temperature (\u00B0C)')+
+  xlab('Year')
+```
+
+Days above 18 per month across years:
+```{r temp7, echo=FALSE}
+a01_mean$year2<-substring(a01_mean$date,3,4) #creating column with abbreviated year
+a01_mean %>% 
+  mutate(month=month(date)) %>% 
+  filter(mean_temp>=18) %>% 
+  group_by(month, year2) %>% 
+  tally() %>% 
+  ggplot(aes(x=year2, y=n))+
+  geom_point()+
+  facet_wrap(~month, labeller = labeller(month=c('6'='June','7'='July','8'='August','9'='September')))+
+  ylab('Number of days above 18\u00B0C')+
+  xlab('Year')
+  
+
+```
+
+Climatology: mean temperature across year for each month: 
+(added SEM error bars. I expected the error to be higher, but the increase in temp over time is probably swamped by )
+```{r temp9, echo=FALSE}
+a01_mean$month<-substring(a01_mean$date,6,7)
+
+a01_mean %>% 
+  group_by(month) %>% 
+  summarise(meantemp_month=mean(mean_temp), sem=std.error(mean_temp)) %>% 
+  ggplot(aes(x=month, y=meantemp_month))+
+  geom_errorbar(aes(ymin=meantemp_month-sem, ymax=meantemp_month+sem))+
+  geom_hline(yintercept = 18, linetype='dashed', color='red')+
+  geom_point()+
+  theme_classic()+
+  ylab('Mean Monthly temperature (\u00B0C)')+
+  xlab('Month')
+```
+
+We can also look at the change in 18 degree days for specific months (summer months= June-August). June doesn't seem to have a lot of days above 18, and therefore only some years are represented.
+
+```{r temp10, echo=FALSE}
+a01_mean$month<- factor(a01_mean$month)
+a01_mean$year<- as.integer(as.character(a01_mean$year))
+
+a01_mean %>% 
+  filter(mean_temp>=18) %>% 
+  filter(month=='06') %>% 
+  group_by(year) %>% 
+  tally() %>% 
+  ggplot(aes(x=year, y=n))+
+  geom_point()+
+  theme_classic()+
+  xlab('Year')+
+  ylab('Number of days above 18\u00B0C')+
+  ggtitle('June')
+
+a01_mean %>% 
+  filter(mean_temp>=18) %>% 
+  filter(month=='07') %>% 
+  group_by(year) %>% 
+  tally() %>% 
+  ggplot(aes(x=year, y=n))+
+  geom_point()+
+  theme_classic()+
+  geom_smooth(method='lm')+
+  xlab('Year')+
+  ylab('Number of days above 18\u00B0C')+
+  ggtitle('July')
+
+a01_mean %>% 
+  filter(mean_temp>=18) %>% 
+  filter(month=='08') %>% 
+  group_by(year) %>% 
+  tally() %>% 
+  ggplot(aes(x=year, y=n))+
+  geom_point()+
+  theme_classic()+
+  geom_smooth(method='lm')+
+  xlab('Year')+
+  ylab('Number of days above 18\u00B0C')+
+  ggtitle('August')
+
+a01_mean %>% 
+  filter(mean_temp>=18) %>% 
+  filter(month=='09') %>% 
+  group_by(year) %>% 
+  tally() %>% 
+  ggplot(aes(x=year, y=n))+
+  geom_point()+
+  theme_classic()+
+  geom_smooth(method='lm')+
+  xlab('Year')+
+  ylab('Number of days above 18\u00B0C')+
+  ggtitle('September')
+
+```
+
+
+
+
+
+
